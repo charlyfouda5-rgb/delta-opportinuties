@@ -72,6 +72,7 @@ const payMethods = async () => { const s = await getSet(); return [{ method: 'Or
 
 async function route(a, b, me) {
   if (a === 'ping') return { ok: true };
+  if (a === 'xRates') return EXT.rates();
   if (a === 'xPayMethods') return { items: await payMethods() };
   if (a === 'xRolesPublic') return EXT.rolesPublic(q);
   if (a === 'paymentInfo') { const s = await getSet(); return { amount: 500, orangeNumber: s.orange, mtnNumber: s.mtn }; }
@@ -104,7 +105,7 @@ async function route(a, b, me) {
     if (!u || !u.phone) throw E(401, 'Identifiants incorrects.');
     await q(`update account_requests set ack=true where phone=$1 and role=$2 and status='accepted'`, [u.phone, u.acct]);
     const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' order by id desc limit 1`, [u.phone, u.acct]))[0] || {};
-    return { ok: true, name: u.name, status: u.status, amount: ap.amount, months: u.expires_at ? Math.max(1, Math.round((new Date(u.expires_at) - Date.now()) / 2592e6)) : null };
+    return { ok: true, name: u.name, acct: u.acct, status: u.status, amount: ap.amount, months: u.expires_at ? Math.max(1, Math.round((new Date(u.expires_at) - Date.now()) / 2592e6)) : null };
   }
   if (a === 'login') {
     const ident = normIdent(b.email || b.phone);
@@ -122,7 +123,7 @@ async function route(a, b, me) {
     }
     if (u.status === 'pending') throw E(403, 'Votre compte est en attente de validation par le super administrateur.');
     if (u.status === 'suspended') throw E(403, 'Compte suspendu.');
-    if (u.phone) { const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' and not ack order by id desc limit 1`, [u.phone, u.acct]))[0]; if (ap) return { approval: { amount: ap.amount, name: u.name, methods: await payMethods() } }; }
+    if (u.phone) { const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' and not ack order by id desc limit 1`, [u.phone, u.acct]))[0]; if (ap) return { approval: { amount: ap.amount, name: u.name, country: u.country, methods: await payMethods() } }; }
     if (u.role !== 'super') { const g = b.geo; if (!g || !isFinite(+g.lat) || !isFinite(+g.lng)) throw E(403, 'GEO_REQUIRED'); await EXT.geo(q, u.id, g, 'login'); }
     if (b.newEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.newEmail)) && String(u.email).endsWith('@phone.delta.invalid')) { try { await q(`update users set email=$2 where id=$1`, [u.id, String(b.newEmail).toLowerCase().slice(0, 150)]); u.email = String(b.newEmail).toLowerCase(); } catch (e) { throw E(409, 'Cette adresse e-mail est déjà utilisée.'); } }
     await q(`delete from login_fail where ident=$1`, [ident]);
@@ -196,7 +197,7 @@ async function route(a, b, me) {
     const email = r.phone + '.' + r.role + '@phone.delta.invalid';
     const orgName = (r.role === 'org' || r.role === 'company') ? r.name : null;
     const months = (await getSet()).validity || 0;
-    await q(`insert into users(email,phone,name,role,pw,status,org_name,country,verified,expires_at,acct) values($1,$2,$3,$4,$5,'active',$6,$7,$8,case when $9::int>0 then now()+make_interval(months=>$9::int) else null end,$10)`, [email, r.phone, r.name, r.role === 'company' ? 'org' : r.role, r.pw_hash, orgName, r.country || null, r.role === 'org' || r.role === 'company', months, r.role]);
+    await q(`insert into users(email,phone,name,role,pw,status,org_name,country,verified,expires_at,acct,kind) values($1,$2,$3,$4,$5,'active',$6,$7,$8,case when $9::int>0 then now()+make_interval(months=>$9::int) else null end,$10::text,case when $10::text='company' then 'company' end)`, [email, r.phone, r.name, r.role === 'company' ? 'org' : r.role, r.pw_hash, orgName, r.country || null, r.role === 'org' || r.role === 'company', months, r.role]);
     await q(`update account_requests set status='accepted',payment_status='verified',decision_message=$1,decided_at=now(),payment_amount=$3 where id=$2`, [reason || 'Demande acceptée.', id, Math.max(0, Math.min(100000000, parseInt(b.amount, 10) || 0))]);
     await audit('Demande acceptée', r.name + ' (' + r.phone + ')'); return { ok: true };
   }

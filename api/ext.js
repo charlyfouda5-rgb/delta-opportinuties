@@ -40,6 +40,7 @@ exports.init = async q => {
   await q(`create table if not exists ext_pay(id serial primary key,method text not null,number text not null,holder text,created_at timestamptz default now())`);
   await q(`create table if not exists ext_photos(user_id int primary key references users(id) on delete cascade,data text not null,at timestamptz default now())`);
   await q(`create table if not exists ext_voice(id serial primary key,from_id int not null references users(id) on delete cascade,to_id int not null references users(id) on delete cascade,data text not null,dur int not null,at timestamptz default now())`);
+  await q(`update users set kind='company' where acct='company' and kind is distinct from 'company'`);
   await q(`create table if not exists ext_net(id serial primary key,owner_id int not null references users(id) on delete cascade,kind text not null,title text not null,description text,country text,domain text,created_at timestamptz default now())`);
 };
 const route0 = async (a, b, me, h) => {
@@ -251,3 +252,12 @@ exports.push = async (q, uid, text) => {
 };
 
 exports.payList = q => q(`select id,method,number,holder from ext_pay order by id`);
+
+let RC = null;
+const FB = { USD: 1, EUR: .92, GBP: .79, CAD: 1.36, CHF: .88, CNY: 7.2, AED: 3.6725, NGN: 1550, GHS: 15, KES: 129, ETB: 120, TZS: 2600, RWF: 1400, ZAR: 18.5, MAD: 10, DZD: 135, TND: 3.1, EGP: 49, CDF: 2800, GNF: 8600 };
+exports.rates = async () => {
+  if (RC && Date.now() < RC.exp) return RC.v; let v = null;
+  try { const c = new AbortController(), tm = setTimeout(() => c.abort(), 4000), r = await fetch('https://open.er-api.com/v6/latest/XAF', { signal: c.signal }); clearTimeout(tm); const j = await r.json(); if (j && j.result === 'success' && j.rates) v = { base: 'XAF', rates: j.rates, at: String(j.time_last_update_utc || ''), live: true }; } catch (e) { }
+  if (!v) { const rt = { XAF: 1, XOF: 1 }; for (const k in FB) rt[k] = +(FB[k] / 565).toFixed(8); v = { base: 'XAF', rates: rt, at: '', live: false }; }
+  RC = { v, exp: Date.now() + (v.live ? 216e5 : 6e5) }; return v;
+};
