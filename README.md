@@ -76,3 +76,9 @@ Non inclus : e-mail/SMS externes (exclus), questions ouvertes, modèles d'annonc
 - **Photos de profil** : chaque utilisateur choisit, change ou supprime sa photo (onglet Ma photo) ; elle s'affiche dans les conversations et les listes. Sans photo : initiales.
 - **Messages vocaux** : bouton 🎤 dans une conversation (60 s max), lecture par le destinataire dans son espace ; sonnerie et notification comme pour un message.
 - **Super administrateur** : historique détaillé de toutes les conversations (filtre par utilisateur, recherche dans le contenu, nombre de messages et de vocaux, dates, lu/non lu, lecture des vocaux), chaque consultation journalisée.
+
+## V11
+- **Inscription** : champ « Frais d'inscription à payer : 500 FCFA », équivalent automatique dans la devise du pays choisi (taux du jour via open.er-api.com, taux indicatifs de secours), choix d'une autre devise et mini-convertisseur. L'équivalent s'affiche aussi dans l'écran « Félicitations ».
+- **Mots de passe** : œil pour afficher/masquer chaque champ (mot de passe et confirmation).
+- **Saisie propre** : plus de suggestions/enregistrement de mots de passe du navigateur (autocomplete désactivé, champs masqués par style plutôt que par type password, gestionnaires de mots de passe ignorés).
+- **Ouverture des espaces** : correction du type « entreprise » à la création du compte (onglets Entreprise corrects), vérification « Espace prêt » dans l'écran d'approbation, guide d'accueil dans le tableau de bord (photo, notifications, premières actions par rôle).

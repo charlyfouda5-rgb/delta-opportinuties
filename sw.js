@@ -1,5 +1,5 @@
 /* Service worker minimal : coque hors ligne. Jamais de cache pour /api. */
-const V="do-v15",SHELL=["./","index.html","prod.js","ext.js","ext2.js","ext3.js","ext4.js","ext5.js","ext6.js","manifest.webmanifest","assets/logo-opportunities.png","assets/logo-72.png","assets/favicon-32.png"];
+const V="do-v16",SHELL=["./","index.html","prod.js","ext.js","ext2.js","ext3.js","ext4.js","ext5.js","ext6.js","ext7.js","manifest.webmanifest","assets/logo-opportunities.png","assets/logo-72.png","assets/favicon-32.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!=V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener("fetch",e=>{const u=new URL(e.request.url);if(e.request.method!="GET"||u.origin!=location.origin||u.pathname.indexOf("/api")==0)return;

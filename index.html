@@ -122,5 +122,5 @@ function oSt(id,status){run(async()=>{await api("oppStatus",{id,status});await l
 function vStats(){const n=(a,k)=>(a.find(x=>x.role==k||x.status==k)||{n:0}).n;return '<div class="card"><h3>Chiffres de la plateforme</h3>Candidats : <b>'+n(items.users,"candidate")+"</b><br>Organisations : <b>"+n(items.users,"org")+"</b><br>Annonces publiées : <b>"+n(items.opps,"published")+"</b><br>Annonces masquées : <b>"+n(items.opps,"hidden")+"</b></div>"}
 applyLang();ping();
 </script>
-<script src="prod.js"></script><script src="ext.js"></script><script src="ext2.js"></script><script src="ext3.js"></script><script src="ext4.js"></script><script src="ext5.js"></script><script src="ext6.js"></script>
+<script src="prod.js"></script><script src="ext.js"></script><script src="ext2.js"></script><script src="ext3.js"></script><script src="ext4.js"></script><script src="ext5.js"></script><script src="ext6.js"></script><script src="ext7.js"></script>
 <script>(function(){var s=document.getElementById("splash");if(!s)return;try{if(sessionStorage.getItem("do_sp")){s.remove();return}sessionStorage.setItem("do_sp","1")}catch(e){}setTimeout(function(){s.style.opacity=0;setTimeout(function(){s.remove()},500)},1700)})();if("serviceWorker"in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})});</script></body></html>
