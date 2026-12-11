@@ -26,6 +26,20 @@ exports.init = async q => {
   await q(`create table if not exists ext_notes(id serial primary key,company_id int not null references users(id) on delete cascade,user_id int not null references users(id) on delete cascade,text text not null,at timestamptz default now())`);
   await q(`create table if not exists ext_obj(id serial primary key,user_id int not null references users(id) on delete cascade,title text not null,due date,done boolean not null default false)`);
   await q(`create table if not exists ext_log(id bigserial primary key,actor_id int,actor text,role text,action text,detail text,at timestamptz default now())`);
+  await q(`alter table users add column if not exists acct text`);
+  await q(`update users set acct=case when role='org' then coalesce(kind,'org') else role end where acct is null`);
+  await q(`drop index if exists users_phone_unique`);
+  await q(`create unique index if not exists users_phone_acct on users(phone,acct) where phone is not null`);
+  await q(`create table if not exists ext_flags(k text primary key,v boolean not null default false)`);
+  for (const r of ['admin', 'trainer', 'evaluator']) await q(`insert into ext_flags(k,v) select $1,true where exists(select 1 from users where role=$1) on conflict(k) do nothing`, [r]);
+  await q(`create table if not exists ext_geo(id bigserial primary key,user_id int not null references users(id) on delete cascade,lat double precision not null,lng double precision not null,acc real,kind text,at timestamptz not null default now())`);
+  await q(`create table if not exists ext_push(id serial primary key,user_id int not null references users(id) on delete cascade,endpoint text unique not null,p256dh text not null,auth text not null,at timestamptz default now())`);
+  await q(`alter table account_requests add column if not exists ack boolean not null default true`);
+  await q(`alter table account_requests alter column ack set default false`);
+  await q(`create table if not exists ext_posts(id serial primary key,author_id int not null references users(id) on delete cascade,kind text not null,title text not null,body text,link text,image text,aud text[] not null default '{candidate,org,company}',created_at timestamptz default now())`);
+  await q(`create table if not exists ext_pay(id serial primary key,method text not null,number text not null,holder text,created_at timestamptz default now())`);
+  await q(`create table if not exists ext_photos(user_id int primary key references users(id) on delete cascade,data text not null,at timestamptz default now())`);
+  await q(`create table if not exists ext_voice(id serial primary key,from_id int not null references users(id) on delete cascade,to_id int not null references users(id) on delete cascade,data text not null,dur int not null,at timestamptz default now())`);
   await q(`create table if not exists ext_net(id serial primary key,owner_id int not null references users(id) on delete cascade,kind text not null,title text not null,description text,country text,domain text,created_at timestamptz default now())`);
 };
 const route0 = async (a, b, me, h) => {
@@ -37,7 +51,7 @@ const route0 = async (a, b, me, h) => {
     need('super'); const role = ['admin', 'trainer', 'evaluator'].includes(b.role) ? b.role : null, name = str(b.name, 120), idt = str(b.ident, 120).toLowerCase().replace(/[\s().-]/g, m => (b.ident || '').includes('@') ? m : '');
     if (!role || !name || !idt) throw E(400, 'Rôle, nom et identifiant obligatoires.');
     const pw = crypto.randomBytes(9).toString('base64url'), s = crypto.randomBytes(16).toString('hex'), ph = s + ':' + crypto.scryptSync(pw, s, 64).toString('hex'), mail = idt.includes('@');
-    await q(`insert into users(email,phone,name,role,pw,status,must_change) values($1,$2,$3,$4,$5,'active',true)`, [mail ? idt : idt + '@phone.delta.invalid', mail ? null : idt, name, role, ph]);
+    await q(`insert into users(email,phone,name,role,pw,status,must_change,acct) values($1,$2,$3,$4,$5,'active',true,$4)`, [mail ? idt : idt + '.' + role + '@phone.delta.invalid', mail ? null : idt, name, role, ph]); await q(`insert into ext_flags(k,v) values($1,true) on conflict(k) do update set v=true`, [role]);
     return { ok: 1, password: pw };
   }
   if (a === 'xTestSave') {
@@ -118,18 +132,19 @@ const route0 = async (a, b, me, h) => {
     if (R === 'org') return { kpi: { 'Annonces': await c('opportunities', 'org_id=$1', [me.id]), 'Candidatures reçues': await c('applications a join opportunities p on p.id=a.opp_id', 'p.org_id=$1', [me.id]), 'Collaborateurs': await c('ext_hires', 'company_id=$1', [me.id]), 'Entretiens': await c('ext_interviews', 'company_id=$1', [me.id]), 'Mes offres réseau': await c('ext_net', 'owner_id=$1', [me.id]) } };
     return { kpi: { 'Formations': await c('ext_courses', 'trainer_id=$1', [me.id]), 'Tests créés': await c('ext_tests', 'owner_id=$1', [me.id]), 'Résultats reçus': await c('ext_results r join ext_tests t on t.id=r.test_id', 't.owner_id=$1', [me.id]), 'Apprenants': await c('ext_enroll e join ext_courses c on c.id=e.course_id', 'c.trainer_id=$1', [me.id]) } };
   }
-  if (a === 'xConvPairs') { need('super'); const t = '%' + str(b.text, 60).toLowerCase() + '%'; return { items: await q(`select x.a,x.b,ua.name na,ua.role ra,ub.name nb,ub.role rb,x.n,to_char(x.last,'YYYY-MM-DD HH24:MI') last from (select least(from_id,to_id) a,greatest(from_id,to_id) b,count(*)::int n,max(created_at) last from messages group by 1,2) x join users ua on ua.id=x.a join users ub on ub.id=x.b where lower(ua.name||' '||ub.name) like $1 order by x.last desc limit 200`, [t]) }; }
-  if (a === 'xConvOpen') { need('super'); const x = parseInt(b.a, 10), y = parseInt(b.b, 10); await h.audit('Consultation de conversation', 'utilisateurs ' + x + ' / ' + y); return { items: await q(`select m.id,u.name,m.body,to_char(m.created_at,'YYYY-MM-DD HH24:MI') at from messages m join users u on u.id=m.from_id where (m.from_id=$1 and m.to_id=$2) or (m.from_id=$2 and m.to_id=$1) order by m.id limit 1000`, [x, y]) }; }
+  if (a === 'xConvPairs') { need('super'); const t = '%' + str(b.text, 60).toLowerCase() + '%', c = str(b.q, 80) ? '%' + str(b.q, 80) + '%' : '', u = parseInt(b.uid, 10) || 0; return { items: await q(`select x.a,x.b,ua.name na,ua.role ra,ub.name nb,ub.role rb,x.n,x.v,to_char(x.first,'YYYY-MM-DD') first,to_char(x.last,'YYYY-MM-DD HH24:MI') last from (select least(from_id,to_id) a,greatest(from_id,to_id) b,count(*)::int n,(count(*) filter (where body like '[[voice:%'))::int v,min(created_at) first,max(created_at) last from messages where ($2='' or body ilike $2) group by 1,2) x join users ua on ua.id=x.a join users ub on ub.id=x.b where lower(ua.name||' '||ub.name) like $1 and ($3=0 or x.a=$3 or x.b=$3) order by x.last desc limit 200`, [t, c, u]) }; }
+  if (a === 'xConvOpen') { need('super'); const x = parseInt(b.a, 10), y = parseInt(b.b, 10); await h.audit('Consultation de conversation', 'utilisateurs ' + x + ' / ' + y); return { items: await q(`select m.id,m.from_id,u.name,m.body,m.read,to_char(m.created_at,'YYYY-MM-DD HH24:MI:SS') at from messages m join users u on u.id=m.from_id where (m.from_id=$1 and m.to_id=$2) or (m.from_id=$2 and m.to_id=$1) order by m.id limit 2000`, [x, y]) }; }
   if (a === 'xLog') { need('super', 'admin'); return { items: await q(`select id,actor,role,action,detail,to_char(at,'YYYY-MM-DD HH24:MI') at from ext_log order by id desc limit 500`) }; }
   if (a === 'xBackup') { need('super'); const o = {}; for (const t of ['ext_tests', 'ext_results', 'ext_courses', 'ext_enroll', 'ext_interviews', 'ext_hires', 'ext_reviews', 'ext_net', 'ext_notes', 'ext_obj', 'ext_log']) o[t] = await q(`select * from ${t} limit 20000`); return { data: o, at: new Date().toISOString() }; }
   if (a === 'xTestStart') { need('candidate'); await q(`insert into ext_starts(test_id,user_id) values($1,$2) on conflict(test_id,user_id) do update set at=now()`, [id, me.id]); return { ok: 1 }; }
   if (a === 'xIssuable') {
     need('trainer', 'evaluator', 'super');
+    if (R === 'super') return { items: (await q(`select e.course_id cid,e.user_id uid,u.name,c.title,c.skill from ext_enroll e join ext_courses c on c.id=e.course_id join users u on u.id=e.user_id where e.progress=100 and c.skill is not null order by e.course_id desc limit 100`)).concat(await q(`select r.id rid,r.user_id uid,u.name,t.title,t.skill,r.score from ext_results r join ext_tests t on t.id=r.test_id join users u on u.id=r.user_id where r.score>=60 and t.skill is not null order by r.id desc limit 100`)) };
     return { items: R === 'trainer' ? await q(`select e.course_id cid,e.user_id uid,u.name,c.title,c.skill from ext_enroll e join ext_courses c on c.id=e.course_id join users u on u.id=e.user_id where c.trainer_id=$1 and e.progress=100 and c.skill is not null order by e.course_id desc limit 200`, [me.id]) : await q(`select r.id rid,r.user_id uid,u.name,t.title,t.skill,r.score from ext_results r join ext_tests t on t.id=r.test_id join users u on u.id=r.user_id where ($2 or t.owner_id=$1) and r.score>=60 and t.skill is not null order by r.id desc limit 200`, [me.id, R === 'super']) };
   }
   if (a === 'xIssue') {
     need('trainer', 'evaluator', 'super'); let uid, skill, score, level;
-    if (R === 'trainer') { const c = (await q(`select c.skill,c.level,e.user_id from ext_enroll e join ext_courses c on c.id=e.course_id where e.course_id=$1 and e.user_id=$2 and c.trainer_id=$3 and e.progress=100`, [parseInt(b.cid, 10), parseInt(b.uid, 10), me.id]))[0]; if (!c) throw E(404, 'Non éligible'); uid = c.user_id; skill = c.skill; score = 100; level = c.level; }
+    if (R === 'trainer' || (R === 'super' && b.cid)) { const c = (await q(`select c.skill,c.level,e.user_id from ext_enroll e join ext_courses c on c.id=e.course_id where e.course_id=$1 and e.user_id=$2 and ($4 or c.trainer_id=$3) and e.progress=100`, [parseInt(b.cid, 10), parseInt(b.uid, 10), me.id, R === 'super']))[0]; if (!c) throw E(404, 'Non éligible'); uid = c.user_id; skill = c.skill; score = 100; level = c.level; }
     else { const r = (await q(`select r.user_id,r.score,t.skill from ext_results r join ext_tests t on t.id=r.test_id where r.id=$1 and ($3 or t.owner_id=$2) and r.score>=60`, [parseInt(b.rid, 10), me.id, R === 'super']))[0]; if (!r) throw E(404, 'Non éligible'); uid = r.user_id; skill = r.skill; score = r.score; level = lv(r.score); }
     const code = crypto.randomBytes(5).toString('hex').toUpperCase(); await q(`insert into certificates(user_id,skill,score,level,code) values($1,$2,$3,$4,$5)`, [uid, skill, score, level, code]); await note(uid, 'Attestation délivrée pour « ' + skill + ' » — code de vérification : ' + code); return { code };
   }
@@ -151,16 +166,63 @@ const route0 = async (a, b, me, h) => {
   if (a === 'xObjSave') { need('candidate'); if (!str(b.title, 200)) throw E(400, 'Titre obligatoire'); await q(`insert into ext_obj(user_id,title,due) values($1,$2,$3)`, [me.id, str(b.title, 200), /^\d{4}-\d\d-\d\d$/.test(b.due || '') ? b.due : null]); return { ok: 1 }; }
   if (a === 'xObjDone') { need('candidate'); await q(`update ext_obj set done=not done where id=$1 and user_id=$2`, [id, me.id]); return { ok: 1 }; }
   if (a === 'xObjDel') { need('candidate'); await q(`delete from ext_obj where id=$1 and user_id=$2`, [id, me.id]); return { ok: 1 }; }
+  if (a === 'xPostSave') {
+    need('super'); const ok = ['recrutement', 'information', 'bourse', 'document', 'autre'], k = ok.includes(b.kind) ? b.kind : 'information', t = str(b.title, 160), img = String(b.image || ''), lk = str(b.link, 500), aud = (Array.isArray(b.aud) ? b.aud : []).filter(x => ['candidate', 'org', 'company'].includes(x));
+    if (!t) throw E(400, 'Titre obligatoire.'); if (img && (!/^data:image\/(jpeg|png|webp);base64,/.test(img) || img.length > 300000)) throw E(400, 'Image invalide ou trop lourde.'); if (lk && !/^https?:\/\//i.test(lk)) throw E(400, 'Le lien doit commencer par http:// ou https://');
+    const au = aud.length ? aud : ['candidate', 'org', 'company']; await q(`insert into ext_posts(author_id,kind,title,body,link,image,aud) values($1,$2,$3,$4,$5,$6,$7)`, [me.id, k, t, str(b.body, 3000), lk || null, img || null, au]);
+    const txt = 'Nouvelle publication : ' + t; await q(`insert into notifications(user_id,text) select id,$1 from users where status='active' and acct=any($2)`, [txt, au]);
+    const ids = await q(`select id from users where status='active' and acct=any($1) limit 300`, [au]); await Promise.all(ids.map(u => exports.push(q, u.id, txt).catch(() => { }))); return { ok: 1 };
+  }
+  if (a === 'xPostDel') { need('super'); await q(`delete from ext_posts where id=$1`, [id]); return { ok: 1 }; }
+  if (a === 'xPosts') {
+    const off = Math.max(0, parseInt(b.off, 10) || 0), ac = R === 'org' ? (co ? 'company' : 'org') : R;
+    if (!(ad || ['candidate', 'org'].includes(R))) return { items: [], sa: null };
+    const rows = await q(`select p.id,p.kind,p.title,p.body,p.link,p.image,p.aud,to_char(p.created_at,'YYYY-MM-DD HH24:MI') at from ext_posts p where ($1 or $2=any(p.aud)) order by p.id desc limit 11 offset $3`, [R === 'super', ac, off]);
+    return { items: rows.slice(0, 10), more: rows.length > 10, sa: ((await q(`select id from users where role='super' order by id limit 1`))[0] || {}).id };
+  }
+  if (a === 'xPayList') { need('super'); return { items: await exports.payList(q) }; }
+  if (a === 'xPayAdd') { need('super'); if (!str(b.method, 60) || !str(b.number, 100)) throw E(400, 'Moyen et numéro/identifiant obligatoires.'); await q(`insert into ext_pay(method,number,holder) values($1,$2,$3)`, [str(b.method, 60), str(b.number, 100), str(b.holder, 100)]); return { ok: 1 }; }
+  if (a === 'xPayDel') { need('super'); await q(`delete from ext_pay where id=$1`, [id]); return { ok: 1 }; }
+  if (a === 'xDirectory') { const t = str(b.text, 60).toLowerCase(); return { items: await q(`select id,name,org_name,role,coalesce(acct,role) acct,country from users where status='active' and id<>$1 and ($2='' or lower(name||' '||coalesce(org_name,'')) like $3) order by lower(name) limit 30`, [me.id, t, '%' + t + '%']) }; }
+  if (a === 'xAvatars') { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => parseInt(x, 10)).filter(x => x > 0).slice(0, 60); const m = {}; if (ids.length) for (const r of await q(`select user_id,data from ext_photos where user_id=any($1)`, [ids])) m[r.user_id] = r.data; return { map: m }; }
+  if (a === 'xPhotoSet') { const d = String(b.data || ''); if (!/^data:image\/(jpeg|png|webp);base64,/.test(d) || d.length > 150000) throw E(400, 'Photo invalide ou trop lourde.'); await q(`insert into ext_photos(user_id,data) values($1,$2) on conflict(user_id) do update set data=$2,at=now()`, [me.id, d]); return { ok: 1 }; }
+  if (a === 'xPhotoDel') { await q(`delete from ext_photos where user_id=$1`, [me.id]); return { ok: 1 }; }
+  if (a === 'xVoiceSend') {
+    const to = parseInt(b.to, 10), d = String(b.data || ''), dur = Math.min(90, Math.max(1, parseInt(b.dur, 10) || 1)); if (!/^data:audio\/(webm|ogg|mp4|mpeg|aac|x-m4a|wav)(;[^,]*)?;base64,/.test(d) || d.length > 700000) throw E(400, 'Message vocal invalide ou trop long.');
+    const o = (await q(`select id from users where id=$1 and status='active' and id<>$2`, [to, me.id]))[0]; if (!o) throw E(404, 'Destinataire introuvable.');
+    const v = (await q(`insert into ext_voice(from_id,to_id,data,dur) values($1,$2,$3,$4) returning id`, [me.id, to, d, dur]))[0].id; await q(`insert into messages(from_id,to_id,body) values($1,$2,$3)`, [me.id, to, '[[voice:' + v + ':' + dur + ']]']);
+    try { await exports.push(q, to, me.name + ' vous a envoyé un message vocal.'); } catch (e) { } return { ok: 1 };
+  }
+  if (a === 'xVoice') { const r = (await q(`select data from ext_voice where id=$1 and (from_id=$2 or to_id=$2 or $3)`, [id, me.id, R === 'super']))[0]; if (!r) throw E(404, 'Message vocal introuvable.'); return { data: r.data }; }
+  if (a === 'xUnread') return { n: (await q(`select count(*)::int n from messages where to_id=$1 and not read`, [me.id]))[0].n };
+  if (a === 'xFlags') { need('super'); const f = await q(`select k,v from ext_flags`); return { flags: Object.fromEntries(['admin', 'trainer', 'evaluator'].map(k => [k, !!(f.find(x => x.k === k) || {}).v])) }; }
+  if (a === 'xRoleFlag') { need('super'); if (!['admin', 'trainer', 'evaluator'].includes(b.role)) throw E(400, 'Rôle inconnu'); await q(`insert into ext_flags(k,v) values($1,$2) on conflict(k) do update set v=$2`, [b.role, !!b.on]); return { ok: 1 }; }
+  if (a === 'xGeoPing') { if (R === 'super') return { ok: 1 }; const last = (await q(`select at from ext_geo where user_id=$1 order by id desc limit 1`, [me.id]))[0]; if (!last || Date.now() - new Date(last.at) > 240000) await exports.geo(q, me.id, b, 'ping'); return { ok: 1 }; }
+  if (a === 'xGeoUsers') { need('super'); return { items: await q(`select distinct on (g.user_id) g.user_id id,u.name,coalesce(u.acct,u.role) acct,u.country,g.lat,g.lng,g.kind,to_char(g.at,'YYYY-MM-DD HH24:MI') at,(select count(*)::int from ext_geo z where z.user_id=g.user_id) n from ext_geo g join users u on u.id=g.user_id order by g.user_id,g.id desc`) }; }
+  if (a === 'xGeoHist') { need('super'); await h.audit('Consultation de géolocalisation', 'utilisateur ' + id); return { items: await q(`select lat,lng,kind,to_char(at,'YYYY-MM-DD HH24:MI') at from ext_geo where user_id=$1 order by id desc limit 200`, [id]) }; }
+  if (a === 'xUsers') { need('super'); const t = '%' + str(b.text, 60).toLowerCase() + '%'; return { items: await q(`select u.id,u.name,u.phone,u.role,coalesce(u.acct,u.role) acct,u.status,u.country,(select count(*)::int from ext_geo g where g.user_id=u.id) geos from users u where lower(u.name||' '||coalesce(u.phone,'')||' '||u.email) like $1 order by u.id desc limit 200`, [t]) }; }
+  if (a === 'xUserOp') {
+    need('super'); const u = (await q(`select id,name,phone,role,coalesce(acct,role) acct from users where id=$1`, [id]))[0]; if (!u || u.role === 'super') throw E(404, 'Utilisateur introuvable');
+    if (b.op === 'activate' || b.op === 'suspend') await q(`update users set status=$2 where id=$1`, [id, b.op === 'activate' ? 'active' : 'suspended']);
+    else if (b.op === 'delete' || b.op === 'reset') { try { await q(`delete from users where id=$1`, [id]); } catch (e) { throw E(409, 'Suppression impossible : des données sont encore liées à ce compte. Suspendez-le plutôt.'); } if (b.op === 'reset' && u.phone) { await q(`delete from account_requests where phone=$1 and role=$2`, [u.phone, u.acct]); await q(`delete from login_fail where ident=$1`, [u.phone]); } }
+    else throw E(400, 'Opération inconnue');
+    await h.audit('Compte ' + b.op, u.name + ' (' + (u.phone || '') + ' · ' + u.acct + ')'); return { ok: 1 };
+  }
+  if (a === 'xPushKey') return { key: process.env.VAPID_PUBLIC_KEY || null };
+  if (a === 'xPushSub') { const k = b.keys || {}; if (!b.endpoint || !k.p256dh || !k.auth) throw E(400, 'Abonnement invalide'); await q(`insert into ext_push(user_id,endpoint,p256dh,auth) values($1,$2,$3,$4) on conflict(endpoint) do update set user_id=$1,p256dh=$3,auth=$4`, [me.id, str(b.endpoint, 600), k.p256dh, k.auth]); return { ok: 1 }; }
+  if (a === 'xPushOff') { await q(`delete from ext_push where user_id=$1`, [me.id]); return { ok: 1 }; }
+  if (a === 'xCharts2') {
+    const S = (t, k, r) => ({ t, k, l: r.map(x => String(x.l)), v: r.map(x => +x.n) }), day = (tb, col, w = 'true', p = []) => q(`select to_char(d,'DD/MM') l,count(x.*)::int n from generate_series(current_date-6,current_date,'1 day') d left join ${tb} x on x.${col}::date=d::date and ${w} group by d order by d`, p);
+    if (ad) return { series: [S('Comptes par type', 'donut', await q(`select coalesce(acct,role) l,count(*)::int n from users group by 1 order by 2 desc`)), S('Statut des comptes', 'donut', await q(`select status l,count(*)::int n from users group by 1`)), S('Utilisateurs par pays', 'hist', await q(`select coalesce(nullif(country,''),'—') l,count(*)::int n from users group by 1 order by 2 desc limit 8`)), S('Connexions par jour (7 j)', 'line', await day('ext_geo', 'at', `x.kind='login'`)), S('Messages par jour (7 j)', 'line', await day('messages', 'created_at'))] };
+    if (R === 'org') return { series: [S('Candidatures par annonce', 'hist', await q(`select left(p.title,12) l,count(a.id)::int n from opportunities p left join applications a on a.opp_id=p.id where p.org_id=$1 group by p.id,p.title order by n desc limit 8`, [me.id])), S('Annonces par type', 'donut', await q(`select type l,count(*)::int n from opportunities where org_id=$1 group by 1`, [me.id])), S('Entretiens par statut', 'donut', await q(`select status l,count(*)::int n from ext_interviews where company_id=$1 group by 1`, [me.id])), S('Performance moyenne par période', 'line', await q(`select r.period l,round(avg(r.score))::int n from ext_reviews r join ext_hires h on h.id=r.hire_id where h.company_id=$1 and r.period is not null group by r.period order by min(r.id)`, [me.id]))] };
+    if (R === 'candidate') return { series: [S('Mes compétences par niveau', 'hist', await q(`select 'Niv. '||level l,count(*)::int n from skills where user_id=$1 group by level order by level`, [me.id])), S('Mes candidatures par étape', 'donut', await q(`select stage l,count(*)::int n from applications where user_id=$1 group by 1`, [me.id])), S('Progression de mes formations (%)', 'hist', await q(`select left(c.title,10) l,e.progress n from ext_enroll e join ext_courses c on c.id=e.course_id where e.user_id=$1 limit 8`, [me.id])), S('Mes scores aux tests (%)', 'line', (await q(`select to_char(created_at,'DD/MM') l,score n from ext_results where user_id=$1 order by id desc limit 10`, [me.id])).reverse()), S('Mes objectifs', 'donut', await q(`select case when done then 'Terminés' when due<current_date then 'En retard' else 'En cours' end l,count(*)::int n from ext_obj where user_id=$1 group by 1`, [me.id]))] };
+    if (R === 'trainer') return { series: [S('Apprenants par formation', 'hist', await q(`select left(c.title,10) l,count(e.user_id)::int n from ext_courses c left join ext_enroll e on e.course_id=c.id where c.trainer_id=$1 group by c.id,c.title order by n desc limit 8`, [me.id])), S('Progression moyenne (%)', 'hist', await q(`select left(c.title,10) l,round(avg(e.progress))::int n from ext_courses c join ext_enroll e on e.course_id=c.id where c.trainer_id=$1 group by c.id,c.title order by n desc limit 8`, [me.id]))] };
+    return { series: [S('Tests par type', 'donut', await q(`select kind l,count(*)::int n from ext_tests where owner_id=$1 group by 1`, [me.id])), S('Score moyen par test (%)', 'hist', await q(`select left(t.title,10) l,round(avg(r.score))::int n from ext_tests t join ext_results r on r.test_id=t.id where t.owner_id=$1 group by t.id,t.title order by n desc limit 8`, [me.id])), S('Passages par jour (7 j)', 'line', await day('ext_results', 'created_at', `x.test_id in (select id from ext_tests where owner_id=$1)`, [me.id]))] };
+  }
   throw E(400, 'Action inconnue');
 };
 
-exports.canTalk = async (q, me, o) => {
-  const r = [me.role, o.role]; if (r.includes('admin')) return true;
-  const [t, c] = me.role === 'candidate' ? [o, me] : [me, o]; if (c.role !== 'candidate') return false;
-  if (t.role === 'trainer') return (await q(`select 1 from ext_enroll e join ext_courses k on k.id=e.course_id where k.trainer_id=$1 and e.user_id=$2 limit 1`, [t.id, c.id])).length > 0;
-  if (t.role === 'evaluator') return (await q(`select 1 from ext_results x join ext_tests k on k.id=x.test_id where k.owner_id=$1 and x.user_id=$2 limit 1`, [t.id, c.id])).length > 0;
-  return false;
-};
+exports.canTalk = async () => true;
 exports.contacts = async (q, me) => {
   const f = 'id,name,role,org_name';
   if (me.role === 'admin') return q(`select ${f} from users where role<>'super' and status='active' and id<>$1 order by lower(name) limit 300`, [me.id]);
@@ -169,7 +231,7 @@ exports.contacts = async (q, me) => {
   if (me.role === 'candidate') return q(`select distinct u.id,u.name,u.role,u.org_name from users u where u.role='admin' or u.id in (select k.trainer_id from ext_enroll e join ext_courses k on k.id=e.course_id where e.user_id=$1) or u.id in (select k.owner_id from ext_results x join ext_tests k on k.id=x.test_id where x.user_id=$1 and k.owner_id in (select id from users where role='evaluator')) limit 100`, [me.id]);
   return [];
 };
-const W = /^(xTestSave|xTestTake|xCourseSave|xEnroll|xProgress|xStage|xInterview|xIvScore|xReview|xNetSave|xNetDel|xNetContact|xAdminCreate|xNote|xIssue|xObjSave|xObjDone|xObjDel|xBackup)$/, PAGED = ['xTests', 'xCourses', 'xNet', 'xResults', 'xLog'];
+const W = /^(xPostSave|xPostDel|xPayAdd|xPayDel|xRoleFlag|xUserOp|xPushSub|xTestSave|xTestTake|xCourseSave|xEnroll|xProgress|xStage|xInterview|xIvScore|xReview|xNetSave|xNetDel|xNetContact|xAdminCreate|xNote|xIssue|xObjSave|xObjDone|xObjDel|xBackup)$/, PAGED = ['xTests', 'xCourses', 'xNet', 'xResults', 'xLog'];
 exports.route = async (a, b, me, h) => {
   if (!/^x[A-Z]/.test(a)) return;
   if (W.test(a)) await h.q(`insert into ext_log(actor_id,actor,role,action,detail) values($1,$2,$3,$4,$5)`, [me.id, me.name, me.role, a, h.str(JSON.stringify({ id: b.id, title: b.title, stage: b.stage }), 300)]);
@@ -177,3 +239,15 @@ exports.route = async (a, b, me, h) => {
   if (r && PAGED.includes(a) && Array.isArray(r.items)) { const o = Math.max(0, parseInt(b.off, 10) || 0); return { ...r, items: r.items.slice(o, o + 25), more: r.items.length > o + 25 }; }
   return r;
 };
+
+exports.flag = async (q, role) => !!((await q(`select v from ext_flags where k=$1`, [role]))[0] || {}).v;
+exports.rolesPublic = async q => { const f = await q(`select k,v from ext_flags`); return { flags: Object.fromEntries(['admin', 'trainer', 'evaluator'].map(k => [k, !!(f.find(x => x.k === k) || {}).v])) }; };
+exports.geo = (q, uid, g, kind) => { const lat = +g.lat, lng = +g.lng; if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new Error('Position invalide'); return q(`insert into ext_geo(user_id,lat,lng,acc,kind) values($1,$2,$3,$4,$5)`, [uid, lat, lng, isFinite(+g.acc) ? +g.acc : null, kind]); };
+exports.push = async (q, uid, text) => {
+  const pk = process.env.VAPID_PUBLIC_KEY, sk = process.env.VAPID_PRIVATE_KEY; if (!pk || !sk) return; let wp; try { wp = require('web-push'); } catch (e) { return; }
+  wp.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:contact@delta-opportunities.app', pk, sk);
+  const subs = await q(`select endpoint,p256dh,auth from ext_push where user_id=$1`, [uid]), body = JSON.stringify({ title: 'DELTA OPPORTUNITIES', body: String(text).slice(0, 140), url: '/' });
+  await Promise.all(subs.map(x => wp.sendNotification({ endpoint: x.endpoint, keys: { p256dh: x.p256dh, auth: x.auth } }, body, { TTL: 86400 }).catch(async e => { if (e.statusCode === 404 || e.statusCode === 410) await q(`delete from ext_push where endpoint=$1`, [x.endpoint]); })));
+};
+
+exports.payList = q => q(`select id,method,number,holder from ext_pay order by id`);

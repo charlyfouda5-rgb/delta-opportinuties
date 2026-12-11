@@ -22,7 +22,6 @@ async function init() {
   await q(`create table if not exists users(id serial primary key,email text unique not null,name text not null,role text not null check(role in('super','org','candidate')),pw text not null,status text not null default 'active',org_name text,country text,verified boolean not null default false,created_at timestamptz default now())`);
   await q(`alter table users add column if not exists phone text`);
   await q(`alter table users add column if not exists last_seen timestamptz`);
-  await q(`create unique index if not exists users_phone_unique on users(phone) where phone is not null`);
   await q(`create table if not exists account_requests(id bigserial primary key,name text not null,phone text not null,role text not null check(role in('org','candidate')),pw_hash text not null,payment_method text not null check(payment_method in('Orange Money','MTN Mobile Money')),payment_phone text not null,selfie_data text not null,payment_amount int not null default 500,payment_status text not null default 'declared',status text not null default 'pending' check(status in('pending','accepted','rejected')),decision_message text,created_at timestamptz not null default now(),decided_at timestamptz)`);
   await q(`alter table account_requests add column if not exists country text`);
   await q(`create table if not exists opportunities(id serial primary key,org_id int not null references users(id) on delete cascade,type text not null,title text not null,description text not null,country text,city text,domain text,mode text,level text,skills jsonb not null default '[]',conditions text,deadline date,link text,pay text,docs text,status text not null default 'published',created_at timestamptz default now())`);
@@ -62,15 +61,19 @@ async function init() {
 
 const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
 const pub = u => ({ id: u.id, email: u.email, phone: u.phone || null, name: u.name, role: u.role, kind: u.kind || null, status: u.status, org_name: u.org_name, country: u.country, verified: u.verified, must_change: !!u.must_change, expires_at: u.expires_at || null, expired: !!(u.role !== 'super' && u.expires_at && new Date(u.expires_at) < new Date()) });
-const note = (uid, t) => q(`insert into notifications(user_id,text) values($1,$2)`, [uid, t]);
+const note = async (uid, t) => { await q(`insert into notifications(user_id,text) values($1,$2)`, [uid, t]); try { await EXT.push(q, uid, t); } catch (e) { } };
 const noteSupers = async t => { for (const s of await q(`select id from users where role='super'`)) await note(s.id, t); };
 const getSet = async () => { const o = Object.fromEntries((await q(`select k,v from settings`)).map(x => [x.k, x.v])); return { orange: o.orange != null ? o.orange : (process.env.ORANGE_MONEY_RECEIVER || ''), mtn: o.mtn != null ? o.mtn : (process.env.MTN_MONEY_RECEIVER || ''), validity: o.validity != null ? parseInt(o.validity, 10) : 12 }; };
 const tempPw = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), x => A[x % A.length]).join(''); };
 const DOCT = { 'application/pdf': 1, 'image/png': 1, 'image/jpeg': 1, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 1 };
 const normIdent = v => { const r = str(v, 200).toLowerCase(); return r.includes('@') ? r : r.replace(/[\s().-]/g, ''); };
 
+const payMethods = async () => { const s = await getSet(); return [{ method: 'Orange Money', number: s.orange }, { method: 'MTN Mobile Money', number: s.mtn }].filter(x => x.number).concat(await EXT.payList(q)); };
+
 async function route(a, b, me) {
   if (a === 'ping') return { ok: true };
+  if (a === 'xPayMethods') return { items: await payMethods() };
+  if (a === 'xRolesPublic') return EXT.rolesPublic(q);
   if (a === 'paymentInfo') { const s = await getSet(); return { amount: 500, orangeNumber: s.orange, mtnNumber: s.mtn }; }
   if (a === 'pwForgot') {
     const ident = normIdent(b.ident), u = (await q(`select id,name from users where (lower(email)=$1 or phone=$1) and role<>'super' limit 1`, [ident]))[0];
@@ -87,24 +90,31 @@ async function route(a, b, me) {
     if (!/^\+?[0-9]{8,15}$/.test(phone)) throw E(400, 'Numéro Mobile Money invalide.');
     if (!['Orange Money','MTN Mobile Money'].includes(method)) throw E(400, 'Choisissez Orange Money ou MTN Mobile Money.');
     if (!/^data:image\/(jpeg|jpg|png);base64,/.test(photo) || photo.length > 300000) throw E(400, 'Selfie obligatoire (photo JPEG/PNG de taille raisonnable).');
-    if (!b.paymentDeclared) throw E(400, 'Cliquez sur « Payer 500 FCFA » puis déclarez le paiement avant de créer le compte.');
-    if ((await q(`select 1 from users where phone=$1 limit 1`, [phone])).length) throw E(409, 'Ce numéro possède déjà un compte actif.');
-    const pending = await q(`select id from account_requests where phone=$1 and status='pending' limit 1`, [phone]);
-    if (pending.length) throw E(409, 'Une demande est déjà en attente pour ce numéro.');
+    if (['trainer', 'evaluator'].includes(role) && !(await EXT.flag(q, role))) throw E(403, 'Ce type de compte n’est pas encore ouvert par le super administrateur.');
+    if ((await q(`select 1 from users where phone=$1 and acct=$2 limit 1`, [phone, role])).length) { await noteSupers('Doublon signalé : ' + name + ' (' + phone + ') tente de créer un second compte « ' + role + ' » avec le même numéro.'); throw E(409, 'Ce numéro possède déjà un compte de ce type. Le super administrateur a été prévenu. Vous pouvez avoir un compte d’un autre type avec le même numéro.'); }
+    const pending = await q(`select id from account_requests where phone=$1 and role=$2 and status='pending' limit 1`, [phone, role]);
+    if (pending.length) throw E(409, 'Une demande de ce type est déjà en attente pour ce numéro.');
     await q(`insert into account_requests(name,phone,role,pw_hash,payment_method,payment_phone,selfie_data,payment_amount,payment_status,status,country) values($1,$2,$3,$4,$5,$6,$7,500,'declared','pending',$8)`, [name, phone, role, hash(b.password), method, phone, photo, str(b.country, 80) || null]);
     const sa = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
     if (sa) { const adm = await q(`select id from users where email=$1`, [sa]); if (adm[0]) await q(`insert into notifications(user_id,text) values($1,$2)`, [adm[0].id, 'Nouvelle demande de création de compte de ' + name + ' (' + phone + '). Paiement de 500 FCFA à vérifier.']); }
-    return { ok: true, message: 'Demande envoyée au super administrateur. Votre compte restera bloqué jusqu’à sa décision et à la vérification du paiement.' };
+    return { ok: true, message: 'Votre demande est soumise au traitement du super administrateur. Veuillez vous connecter ultérieurement.' };
+  }
+  if (a === 'approvalAck') {
+    const ident = normIdent(b.phone || b.email), r = await q(`select * from users where (lower(email)=$1 or phone=$1) and ($2='' or acct=$2) order by id`, [ident, ['admin', 'org', 'company', 'candidate', 'trainer', 'evaluator'].includes(b.role) ? b.role : '']), u = r.find(x => same(String(b.password || ''), x.pw));
+    if (!u || !u.phone) throw E(401, 'Identifiants incorrects.');
+    await q(`update account_requests set ack=true where phone=$1 and role=$2 and status='accepted'`, [u.phone, u.acct]);
+    const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' order by id desc limit 1`, [u.phone, u.acct]))[0] || {};
+    return { ok: true, name: u.name, status: u.status, amount: ap.amount, months: u.expires_at ? Math.max(1, Math.round((new Date(u.expires_at) - Date.now()) / 2592e6)) : null };
   }
   if (a === 'login') {
     const ident = normIdent(b.email || b.phone);
     const lk = (await q(`select n,until from login_fail where ident=$1`, [ident]))[0];
     if (lk && lk.until) { const ms = new Date(lk.until) - Date.now(); if (ms > 0) throw E(429, 'Trop de tentatives échouées. Réessayez dans ' + Math.ceil(ms / 60000) + ' minute(s) ou demandez au super administrateur de débloquer votre compte.'); await q(`delete from login_fail where ident=$1`, [ident]); }
-    const r = await q(`select * from users where lower(email)=$1 or phone=$1 limit 1`, [ident]); const u = r[0];
+    const r = await q(`select * from users where (lower(email)=$1 or phone=$1) and ($2='' or acct=$2) order by id`, [ident, ['super', 'admin', 'org', 'company', 'candidate', 'trainer', 'evaluator'].includes(b.role) ? b.role : '']); const u = r.find(x => same(String(b.password || ''), x.pw)) || r[0];
     if (!u || !same(String(b.password || ''), u.pw)) {
       const rr = await q(`select status,decision_message,pw_hash from account_requests where phone=$1 order by created_at desc limit 1`, [ident]);
       if (rr[0] && b.password && same(String(b.password), rr[0].pw_hash)) {
-        const m = rr[0].status === 'pending' ? 'Votre demande est en attente de décision du super administrateur. Votre compte n’est pas encore activé.' : rr[0].status === 'rejected' ? 'Votre demande a été refusée. Vous pouvez recommencer la procédure de création de compte.' : 'Demande introuvable.';
+        const m = rr[0].status === 'pending' ? 'Votre demande est soumise au traitement du super administrateur. Veuillez vous connecter ultérieurement.' : rr[0].status === 'rejected' ? 'Votre demande a été refusée. Vous pouvez recommencer la procédure de création de compte.' : 'Demande introuvable.';
         throw E(403, m + (rr[0].decision_message ? ' Motif : ' + rr[0].decision_message : ''));
       }
       await q(`insert into login_fail(ident,n) values($1,1) on conflict(ident) do update set n=login_fail.n+1,until=case when login_fail.n+1>=5 then now()+interval '15 minutes' else null end`, [ident]);
@@ -112,6 +122,9 @@ async function route(a, b, me) {
     }
     if (u.status === 'pending') throw E(403, 'Votre compte est en attente de validation par le super administrateur.');
     if (u.status === 'suspended') throw E(403, 'Compte suspendu.');
+    if (u.phone) { const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' and not ack order by id desc limit 1`, [u.phone, u.acct]))[0]; if (ap) return { approval: { amount: ap.amount, name: u.name, methods: await payMethods() } }; }
+    if (u.role !== 'super') { const g = b.geo; if (!g || !isFinite(+g.lat) || !isFinite(+g.lng)) throw E(403, 'GEO_REQUIRED'); await EXT.geo(q, u.id, g, 'login'); }
+    if (b.newEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(b.newEmail)) && String(u.email).endsWith('@phone.delta.invalid')) { try { await q(`update users set email=$2 where id=$1`, [u.id, String(b.newEmail).toLowerCase().slice(0, 150)]); u.email = String(b.newEmail).toLowerCase(); } catch (e) { throw E(409, 'Cette adresse e-mail est déjà utilisée.'); } }
     await q(`delete from login_fail where ident=$1`, [ident]);
     if (u.role === 'super') await q(`insert into audit(actor_id,actor,action) values($1,$2,'Connexion')`, [u.id, u.name]);
     return { token: sign({ id: u.id, exp: Date.now() + 7 * 864e5 }), user: pub(u) };
@@ -178,13 +191,13 @@ async function route(a, b, me) {
       await audit('Demande refusée', r.name + ' (' + r.phone + ')'); return { ok: true };
     }
     // L'acceptation confirme que le super administrateur a contrôlé le paiement de 500 FCFA hors plateforme.
-    const exists = await q(`select id from users where phone=$1`, [r.phone]);
-    if (exists.length) throw E(409, 'Un compte actif utilise déjà ce numéro.');
-    const email = r.phone + '@phone.delta.invalid';
+    const exists = await q(`select id from users where phone=$1 and acct=$2`, [r.phone, r.role]);
+    if (exists.length) throw E(409, 'Un compte de ce type utilise déjà ce numéro.');
+    const email = r.phone + '.' + r.role + '@phone.delta.invalid';
     const orgName = (r.role === 'org' || r.role === 'company') ? r.name : null;
     const months = (await getSet()).validity || 0;
-    await q(`insert into users(email,phone,name,role,pw,status,org_name,country,verified,expires_at) values($1,$2,$3,$4,$5,'active',$6,$7,$8,case when $9::int>0 then now()+make_interval(months=>$9::int) else null end)`, [email, r.phone, r.name, r.role === 'company' ? 'org' : r.role, r.pw_hash, orgName, r.country || null, r.role === 'org' || r.role === 'company', months]);
-    await q(`update account_requests set status='accepted',payment_status='verified',decision_message=$1,decided_at=now() where id=$2`, [reason || 'Paiement contrôlé et demande acceptée.', id]);
+    await q(`insert into users(email,phone,name,role,pw,status,org_name,country,verified,expires_at,acct) values($1,$2,$3,$4,$5,'active',$6,$7,$8,case when $9::int>0 then now()+make_interval(months=>$9::int) else null end,$10)`, [email, r.phone, r.name, r.role === 'company' ? 'org' : r.role, r.pw_hash, orgName, r.country || null, r.role === 'org' || r.role === 'company', months, r.role]);
+    await q(`update account_requests set status='accepted',payment_status='verified',decision_message=$1,decided_at=now(),payment_amount=$3 where id=$2`, [reason || 'Demande acceptée.', id, Math.max(0, Math.min(100000000, parseInt(b.amount, 10) || 0))]);
     await audit('Demande acceptée', r.name + ' (' + r.phone + ')'); return { ok: true };
   }
   if (a === 'userSet') {
@@ -370,7 +383,7 @@ async function route(a, b, me) {
     const body = str(b.body, 2000); if (!body) throw E(400, 'Écrivez un message.');
     if (!(await talk(parseInt(b.to, 10)))) throw E(403, 'Vous ne pouvez pas écrire à ce destinataire.');
     if ((await q(`select count(*)::int n from messages where from_id=$1 and created_at>now()-interval '1 minute'`, [me.id]))[0].n >= 20) throw E(429, 'Trop de messages envoyés. Patientez une minute.');
-    await q(`insert into messages(from_id,to_id,body) values($1,$2,$3)`, [me.id, parseInt(b.to, 10), body]); return { ok: true };
+    await q(`insert into messages(from_id,to_id,body) values($1,$2,$3)`, [me.id, parseInt(b.to, 10), body]); try { await EXT.push(q, parseInt(b.to, 10), me.name + ' vous a écrit un message.'); } catch (e) { } return { ok: true };
   }
   // ---------- signalements d'annonces ----------
   if (a === 'report') {
