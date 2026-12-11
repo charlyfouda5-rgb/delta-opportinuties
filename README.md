@@ -50,3 +50,29 @@ Non inclus : questions ouvertes corrigées à la main, modèles d'annonces, doss
 
 ## V6.1
 Le super administrateur dispose de toutes les fonctions d'évaluateur : création de tests, examens et exercices, résultats de tous les candidats, classement, délivrance d'attestations (avec code vérifiable). Les comptes administrateur et évaluateur deviennent facultatifs.
+
+## V7
+- **Rôles masqués** : administrateur, formateur et évaluateur n'apparaissent pas sur le portail tant que le super administrateur ne les a pas créés/autorisés (onglet Équipe). En attendant, le super administrateur exerce leurs fonctions (tests, résultats, classement, attestations, formations, apprenants).
+- **Géolocalisation obligatoire** à la connexion (et en session, ping toutes les 5 min) pour tous sauf le super administrateur, qui consulte les positions et l'historique de chaque utilisateur (onglet Géolocalisation).
+- **Pays** : choix du pays avec drapeau et indicatif à l'inscription.
+- **Comptes multiples** : un même numéro peut avoir un compte de chaque type (candidat, organisation, entreprise, …) après acceptation par le super administrateur ; un second compte du même type est refusé et signalé au super administrateur. À la connexion, la carte de rôle choisie détermine le compte.
+- **Gestion des comptes** (super administrateur) : activer, suspendre, supprimer, initialiser (le numéro redevient neuf).
+- **Notifications push** : à activer par l'utilisateur ; alerte avec le logo même application fermée, un clic ouvre le portail. Nécessite les variables VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (générer : `npx web-push generate-vapid-keys`) ; sur iPhone, installer d'abord l'application sur l'écran d'accueil.
+- **Analyses** : nouvel onglet de graphiques (histogrammes, courbes, anneaux) pour chaque rôle, en plus du Pilotage.
+Non inclus : e-mail/SMS externes (exclus), questions ouvertes, modèles d'annonces, dossiers de financement, stockage externe des fichiers, traduction anglaise complète.
+
+## V8
+- **Sonnerie** : le destinataire d'un message entend une sonnerie (et vibration) ; fonctionne aussi via la notification push quand l'application est ouverte. Le son s'active après le premier clic de l'utilisateur (règle des navigateurs).
+- **Inscription sans paiement immédiat** : « Votre demande est soumise au traitement du super administrateur, veuillez vous connecter ultérieurement. »
+- **Approbation** : en acceptant, le super administrateur saisit le **montant de l'abonnement**. À sa connexion (numéro + mot de passe), l'utilisateur voit « Félicitations ! Votre demande a été approuvée » avec le montant exact → OK → vérification de la création du compte → saisie du numéro, de l'e-mail et du mot de passe → Se connecter → (géolocalisation demandée si absente) → espace avec message de bienvenue.
+
+## V9
+- **Publications du super administrateur** (onglet Publications) : recrutement, information, bourse, document, autre ; texte, photo, lien (documents, bourses, formulaires…), choix de l'audience (candidats, organisations, entreprises). Notification et push envoyés à l'audience.
+- **Actualités** (onglet des candidats et des organisations/entreprises) : lecture des publications et bouton « Écrire au super administrateur » ouvrant la messagerie.
+- **Moyens de paiement** : en plus d'Orange Money et MTN Mobile Money, liste déroulante (Wave, Moov Money, Airtel Money, M-Pesa, Western Union, PayPal, virement, etc.) avec numéro et titulaire ; visibles dans l'écran d'approbation et dans Actualités.
+
+## V10
+- **Messagerie ouverte à tous** : tout utilisateur actif peut écrire à n'importe quel autre (recherche par nom dans Messages).
+- **Photos de profil** : chaque utilisateur choisit, change ou supprime sa photo (onglet Ma photo) ; elle s'affiche dans les conversations et les listes. Sans photo : initiales.
+- **Messages vocaux** : bouton 🎤 dans une conversation (60 s max), lecture par le destinataire dans son espace ; sonnerie et notification comme pour un message.
+- **Super administrateur** : historique détaillé de toutes les conversations (filtre par utilisateur, recherche dans le contenu, nombre de messages et de vocaux, dates, lu/non lu, lecture des vocaux), chaque consultation journalisée.
