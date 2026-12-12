@@ -88,3 +88,4 @@ Non inclus : e-mail/SMS externes (exclus), questions ouvertes, modèles d'annonc
 - **« Identifiants incorrects »** (en rouge) pour des identifiants faux **ou** un compte non encore autorisé par le super administrateur.
 - **Suppression de l'historique** (super administrateur, onglets Conversations et Journal étendu) : messages (texte et vocaux), notifications, géolocalisation, journaux, ou tout, avec confirmation ; définitif.
 - **Plus de suggestions d'utilisateurs** : la messagerie n'affiche aucune liste d'utilisateurs ; un destinataire ne s'affiche qu'après une recherche par nom (2 lettres minimum).
+- **Plus de suggestion de mot de passe enregistré** (fenêtre Google/Chrome) sur les écrans de connexion : champs non reconnus comme identifiant/mot de passe par le navigateur.
