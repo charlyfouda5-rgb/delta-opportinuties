@@ -82,3 +82,9 @@ Non inclus : e-mail/SMS externes (exclus), questions ouvertes, modèles d'annonc
 - **Mots de passe** : œil pour afficher/masquer chaque champ (mot de passe et confirmation).
 - **Saisie propre** : plus de suggestions/enregistrement de mots de passe du navigateur (autocomplete désactivé, champs masqués par style plutôt que par type password, gestionnaires de mots de passe ignorés).
 - **Ouverture des espaces** : correction du type « entreprise » à la création du compte (onglets Entreprise corrects), vérification « Espace prêt » dans l'écran d'approbation, guide d'accueil dans le tableau de bord (photo, notifications, premières actions par rôle).
+
+## V12
+- **Connexion à chaque ouverture** : la session n'est plus mémorisée ; à chaque ouverture (ou rechargement) de l'application, l'utilisateur ressaisit téléphone ou e-mail + mot de passe puis appuie sur « Se connecter » ; la géolocalisation est demandée (sauf super administrateur), puis l'espace s'ouvre.
+- **« Identifiants incorrects »** (en rouge) pour des identifiants faux **ou** un compte non encore autorisé par le super administrateur.
+- **Suppression de l'historique** (super administrateur, onglets Conversations et Journal étendu) : messages (texte et vocaux), notifications, géolocalisation, journaux, ou tout, avec confirmation ; définitif.
+- **Plus de suggestions d'utilisateurs** : la messagerie n'affiche aucune liste d'utilisateurs ; un destinataire ne s'affiche qu'après une recherche par nom (2 lettres minimum).
