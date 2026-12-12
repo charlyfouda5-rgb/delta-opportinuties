@@ -184,7 +184,15 @@ const route0 = async (a, b, me, h) => {
   if (a === 'xPayList') { need('super'); return { items: await exports.payList(q) }; }
   if (a === 'xPayAdd') { need('super'); if (!str(b.method, 60) || !str(b.number, 100)) throw E(400, 'Moyen et numéro/identifiant obligatoires.'); await q(`insert into ext_pay(method,number,holder) values($1,$2,$3)`, [str(b.method, 60), str(b.number, 100), str(b.holder, 100)]); return { ok: 1 }; }
   if (a === 'xPayDel') { need('super'); await q(`delete from ext_pay where id=$1`, [id]); return { ok: 1 }; }
-  if (a === 'xDirectory') { const t = str(b.text, 60).toLowerCase(); return { items: await q(`select id,name,org_name,role,coalesce(acct,role) acct,country from users where status='active' and id<>$1 and ($2='' or lower(name||' '||coalesce(org_name,'')) like $3) order by lower(name) limit 30`, [me.id, t, '%' + t + '%']) }; }
+  if (a === 'xPurge') {
+    need('super');
+    const sc = String(b.scope || ''), T = { messages: ['messages', 'ext_voice'], notifications: ['notifications'], geo: ['ext_geo'], journal: ['audit', 'ext_log'] };
+    const list = sc === 'all' ? [].concat(T.messages, T.notifications, T.geo, T.journal) : T[sc];
+    if (!list) throw E(400, 'Choix invalide.');
+    let n = 0; for (const t of list) { const r = await q(`with d as (delete from ${t} returning 1) select count(*)::int c from d`); n += (r[0] || {}).c || 0; }
+    return { ok: true, deleted: n };
+  }
+  if (a === 'xDirectory') { const t = str(b.text, 60).toLowerCase(); if (t.trim().length < 2) return { items: [] }; return { items: await q(`select id,name,org_name,role,coalesce(acct,role) acct,country from users where status='active' and id<>$1 and ($2='' or lower(name||' '||coalesce(org_name,'')) like $3) order by lower(name) limit 30`, [me.id, t, '%' + t + '%']) }; }
   if (a === 'xAvatars') { const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => parseInt(x, 10)).filter(x => x > 0).slice(0, 60); const m = {}; if (ids.length) for (const r of await q(`select user_id,data from ext_photos where user_id=any($1)`, [ids])) m[r.user_id] = r.data; return { map: m }; }
   if (a === 'xPhotoSet') { const d = String(b.data || ''); if (!/^data:image\/(jpeg|png|webp);base64,/.test(d) || d.length > 150000) throw E(400, 'Photo invalide ou trop lourde.'); await q(`insert into ext_photos(user_id,data) values($1,$2) on conflict(user_id) do update set data=$2,at=now()`, [me.id, d]); return { ok: 1 }; }
   if (a === 'xPhotoDel') { await q(`delete from ext_photos where user_id=$1`, [me.id]); return { ok: 1 }; }

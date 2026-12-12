@@ -113,15 +113,10 @@ async function route(a, b, me) {
     if (lk && lk.until) { const ms = new Date(lk.until) - Date.now(); if (ms > 0) throw E(429, 'Trop de tentatives échouées. Réessayez dans ' + Math.ceil(ms / 60000) + ' minute(s) ou demandez au super administrateur de débloquer votre compte.'); await q(`delete from login_fail where ident=$1`, [ident]); }
     const r = await q(`select * from users where (lower(email)=$1 or phone=$1) and ($2='' or acct=$2) order by id`, [ident, ['super', 'admin', 'org', 'company', 'candidate', 'trainer', 'evaluator'].includes(b.role) ? b.role : '']); const u = r.find(x => same(String(b.password || ''), x.pw)) || r[0];
     if (!u || !same(String(b.password || ''), u.pw)) {
-      const rr = await q(`select status,decision_message,pw_hash from account_requests where phone=$1 order by created_at desc limit 1`, [ident]);
-      if (rr[0] && b.password && same(String(b.password), rr[0].pw_hash)) {
-        const m = rr[0].status === 'pending' ? 'Votre demande est soumise au traitement du super administrateur. Veuillez vous connecter ultérieurement.' : rr[0].status === 'rejected' ? 'Votre demande a été refusée. Vous pouvez recommencer la procédure de création de compte.' : 'Demande introuvable.';
-        throw E(403, m + (rr[0].decision_message ? ' Motif : ' + rr[0].decision_message : ''));
-      }
       await q(`insert into login_fail(ident,n) values($1,1) on conflict(ident) do update set n=login_fail.n+1,until=case when login_fail.n+1>=5 then now()+interval '15 minutes' else null end`, [ident]);
       throw E(401, 'Identifiants incorrects.');
     }
-    if (u.status === 'pending') throw E(403, 'Votre compte est en attente de validation par le super administrateur.');
+    if (u.status === 'pending') throw E(401, 'Identifiants incorrects.');
     if (u.status === 'suspended') throw E(403, 'Compte suspendu.');
     if (u.phone) { const ap = (await q(`select payment_amount amount from account_requests where phone=$1 and role=$2 and status='accepted' and not ack order by id desc limit 1`, [u.phone, u.acct]))[0]; if (ap) return { approval: { amount: ap.amount, name: u.name, country: u.country, methods: await payMethods() } }; }
     if (u.role !== 'super') { const g = b.geo; if (!g || !isFinite(+g.lat) || !isFinite(+g.lng)) throw E(403, 'GEO_REQUIRED'); await EXT.geo(q, u.id, g, 'login'); }
